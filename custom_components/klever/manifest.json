@@ -4,7 +4,11 @@
   "version": "0.1.1",
   "config_flow": true,
   "dependencies": ["bluetooth"],
-  "documentation": "https://github.com/JOUW_GEBRUIKERSNAAM/klever-ha",
+  "codeowners": ["@v12345vtm"],
+  "documentation": "https://github.com/v12345vtm/MyKlever_Ebike_HomeAssistant_",
+  "issue_tracker": "https://github.com/v12345vtm/MyKlever_Ebike_HomeAssistant_/issues",
   "iot_class": "local_polling",
   "requirements": []
 }
+
+ 
