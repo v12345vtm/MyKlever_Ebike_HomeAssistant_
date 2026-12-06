@@ -1,0 +1,19 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Klever e-bike toevoegen",
+        "description": "Vul het Bluetooth-MAC-adres van je fiets in, bijvoorbeeld AA:BB:CC:DD:EE:FF.",
+        "data": {
+          "address": "Bluetooth MAC-adres"
+        }
+      }
+    },
+    "error": {
+      "invalid_address": "Ongeldig MAC-adres"
+    },
+    "abort": {
+      "already_configured": "Deze fiets is al toegevoegd"
+    }
+  }
+}
