@@ -1,4 +1,4 @@
-# Versie: 0.1.1
+# Versie: 0.1.2
 """Klever BLE-protocol. Pure functies zonder Home Assistant-afhankelijkheden,
 dus ze zijn los te testen."""
 from __future__ import annotations

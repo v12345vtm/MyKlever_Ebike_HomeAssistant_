@@ -1,4 +1,4 @@
-# Versie: 0.1.1
+# Versie: 0.1.2
 """Config flow: vraagt alleen het Bluetooth-MAC-adres van de fiets."""
 from __future__ import annotations
 

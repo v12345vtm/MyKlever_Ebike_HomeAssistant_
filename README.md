@@ -1,6 +1,6 @@
 # Klever e-bike voor Home Assistant
 
-**Versie:** 0.1.1
+**Versie:** 0.1.2
 
 Een niet-officiële custom integratie die live data van een Klever e-bike via Bluetooth Low Energy (BLE) uitleest en als sensoren in Home Assistant zet.
 
@@ -64,15 +64,3 @@ logger:
 ## Ontwikkeling
 
 Zie [CHANGELOG.md](CHANGELOG.md) voor de versiegeschiedenis.
-
-
-
- ## A Klever2Mqtt sketsh is available so a single ESP32-C3 can cummunicate to 3th party via MQTT
-- insert token first
-- What the bridge does: the `Klever-Setup` hotspot, Wi-Fi and bike selection, live data, MQTT discovery, and automatic reconnects.
-- Requirements and step-by-step installation, including the board settings and library versions.
-- The web setup flow, from connecting to the hotspot to checking the live table.
-- A list of files and their purpose, plus the web API endpoints.
-- Troubleshooting for the common errors: the AES self-test, a bike that doesn't appear in the scan, handshake time-outs, and missing entities in Home Assistant.
-
-The README describes the firmware as it is now, so it hasn't been tested on a bike yet. If you find a step that doesn't match what you see, tell me and I'll update the README.

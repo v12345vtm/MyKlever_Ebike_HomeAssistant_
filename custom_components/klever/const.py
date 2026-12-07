@@ -1,8 +1,8 @@
-# Versie: 0.1.1
+# Versie: 0.1.2
 """Constanten voor de Klever-integratie."""
 
 DOMAIN = "klever"
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 
 CONF_ADDRESS = "address"
 
@@ -24,4 +24,5 @@ KEY0 = bytes([
 
 POLL_INTERVAL = 2.0      # seconden tussen dataverzoeken
 AUTH_TIMEOUT = 15.0      # seconden wachten op handshake
-UPDATE_INTERVAL = 30     # seconden tussen reconnect-pogingen
+RETRY_INTERVAL = 30      # seconden tussen verbindingspogingen
+SEEN_TIMEOUT = 60        # seconden wachten op een advertentie van de fiets

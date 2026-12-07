@@ -1,4 +1,4 @@
-# Versie: 0.1.1
+# Versie: 0.1.2
 """Sensoren voor de Klever-fiets."""
 from __future__ import annotations
 
@@ -99,6 +99,10 @@ class KleverSensor(CoordinatorEntity[KleverCoordinator], SensorEntity):
             name="Klever e-bike",
             manufacturer="Klever",
         )
+
+    @property
+    def available(self) -> bool:
+        return self.coordinator.bike.is_authenticated
 
     @property
     def native_value(self):

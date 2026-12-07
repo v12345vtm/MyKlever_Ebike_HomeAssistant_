@@ -1,4 +1,4 @@
-# Versie: 0.1.1
+# Versie: 0.1.2
 """Binaire sensor: is de fiets verbonden en geauthenticeerd?"""
 from __future__ import annotations
 

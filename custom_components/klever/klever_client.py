@@ -1,5 +1,6 @@
-# Versie: 0.1.1
-"""BLE-verbinding met de Klever-fiets: connect, handshake, pollen en notificaties."""
+# Versie: 0.1.2
+"""BLE-verbinding met de Klever-fiets: connect, handshake, pollen en notificaties.
+Deze klasse weet niets van Home Assistant-scheduling; de coordinator bepaalt wanneer er verbonden wordt."""
 from __future__ import annotations
 
 import asyncio
@@ -8,11 +9,9 @@ from collections.abc import Callable
 from typing import Any
 
 from bleak import BleakClient
+from bleak.backends.device import BLEDevice
 from bleak.exc import BleakError
 from bleak_retry_connector import establish_connection
-
-from homeassistant.components import bluetooth
-from homeassistant.core import HomeAssistant
 
 from .const import AUTH_TIMEOUT, POLL_INTERVAL, RX_UUID, TX_UUID
 from .klever_protocol import (
@@ -28,19 +27,19 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class KleverBike:
-    """Beheert één fiets: verbinden, authenticeren en data ontvangen."""
+    """Eén fietsverbinding: verbinden, authenticeren en data ontvangen."""
 
     def __init__(
         self,
-        hass: HomeAssistant,
         address: str,
         token: str,
-        on_change: Callable[[dict[str, Any]], None],
+        on_data: Callable[[dict[str, Any]], None],
+        on_connection_change: Callable[[bool], None],
     ) -> None:
-        self._hass = hass
         self.address = address
         self._token = token
-        self._on_change = on_change
+        self._on_data = on_data
+        self._on_connection_change = on_connection_change
         self._client: BleakClient | None = None
         self._authenticated = asyncio.Event()
         self._poll_task: asyncio.Task | None = None
@@ -52,16 +51,11 @@ class KleverBike:
     def is_authenticated(self) -> bool:
         return self._authenticated.is_set()
 
-    async def async_connect(self) -> None:
-        """Verbind via de dichtstbijzijnde Bluetooth-route (adapter of ESPHome-proxy)."""
+    async def async_connect(self, device: BLEDevice) -> None:
+        """Verbind met het opgegeven BLE-apparaat en voer de handshake uit.
+        Gooit een uitzondering als dat mislukt; de coordinator probeert het later opnieuw."""
         if self.is_authenticated:
             return
-
-        device = bluetooth.async_ble_device_from_address(
-            self._hass, self.address, connectable=True
-        )
-        if device is None:
-            raise ConnectionError("Fiets niet in bereik")
 
         self._authenticated.clear()
         self._client = await establish_connection(
@@ -69,7 +63,7 @@ class KleverBike:
             device,
             self.address,
             disconnected_callback=self._handle_disconnect,
-            max_attempts=3,
+            max_attempts=2,
         )
         await self._client.start_notify(TX_UUID, self._handle_notify)
         await asyncio.sleep(0.1)
@@ -81,16 +75,18 @@ class KleverBike:
             await self.async_disconnect()
             raise ConnectionError("Handshake time-out") from err
 
-        self._poll_task = self._hass.async_create_background_task(
-            self._poll_loop(), "klever_poll"
-        )
+        self._poll_task = asyncio.create_task(self._poll_loop())
+        self._on_connection_change(True)
 
     async def async_disconnect(self) -> None:
         if self._poll_task:
             self._poll_task.cancel()
             self._poll_task = None
         if self._client and self._client.is_connected:
-            await self._client.disconnect()
+            try:
+                await self._client.disconnect()
+            except BleakError as err:
+                _LOGGER.debug("Verbreken mislukt: %s", err)
         self._authenticated.clear()
         self._client = None
 
@@ -113,33 +109,25 @@ class KleverBike:
             return
         b0, b1 = frame[0], frame[1]
 
-        # Challenge van de fiets: beantwoorden
         if b0 == 0xD0:
             _LOGGER.debug("Challenge ontvangen, antwoord berekenen")
-            self._hass.async_create_task(
-                self._send(build_challenge_response(frame, self._token))
-            )
+            asyncio.ensure_future(self._send(build_challenge_response(frame, self._token)))
 
-        # Afgewezen
         elif b0 == 0xE0:
             _LOGGER.error("Fiets wees authenticatie af (E0 %02X). Controleer het token", b1)
 
-        # Authenticatie geslaagd
         elif b0 == 0xC0 and b1 in (0x91, 0x06):
             _LOGGER.debug("Authenticatie geslaagd")
             self._authenticated.set()
-            self._hass.async_create_task(self._send(BIKE_INFO_REQUEST))
+            asyncio.ensure_future(self._send(BIKE_INFO_REQUEST))
 
-        # Model en begin van serienummer
         elif b0 == 0x92 and b1 == 0x81 and len(frame) >= 14:
             self._model = printable(frame[2:14]).strip()
             self._serial = printable(frame[14:])
 
-        # Rest van serienummer
         elif b0 == 0x46 and b1 == 0x01 and self._serial and len(frame) >= 8:
             self._serial += printable(frame[2:8])
 
-        # Dataframe
         elif b0 == 0xD2 and b1 == 0x83:
             try:
                 parsed = parse_data(frame[2:])
@@ -147,13 +135,13 @@ class KleverBike:
                 _LOGGER.debug("Dataframe overgeslagen: %s", err)
                 return
             self.data = {**parsed, "model": self._model, "serial": self._serial}
-            self._on_change(self.data)
+            self._on_data(self.data)
 
     def _handle_disconnect(self, _client: BleakClient) -> None:
-        _LOGGER.info("Verbinding met fiets verbroken")
+        _LOGGER.info("Verbinding met fiets verbroken, wacht op volgend bereik")
         self._authenticated.clear()
         if self._poll_task:
             self._poll_task.cancel()
             self._poll_task = None
         self._client = None
-        self._on_change(self.data)
+        self._on_connection_change(False)

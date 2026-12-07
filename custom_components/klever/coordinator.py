@@ -1,17 +1,26 @@
-# Versie: 0.1.1
-"""DataUpdateCoordinator: houdt de fiets bij en levert data aan de entiteiten."""
+# Versie: 0.1.2
+"""Beheert de BLE-verbinding op de achtergrond.
+
+Belangrijk: de setup slaagt altijd, ook als de fiets uit staat. De integratie wacht
+tot de fiets adverteert (via een Bluetooth-callback van Home Assistant) en verbindt
+dan automatisch. Zo is er geen handmatig herladen nodig na een herstart."""
 from __future__ import annotations
 
+import asyncio
 import logging
-from datetime import timedelta
 from typing import Any
 
 from bleak.exc import BleakError
+from homeassistant.components import bluetooth
+from homeassistant.components.bluetooth import (
+    BluetoothCallbackMatcher,
+    BluetoothScanningMode,
+)
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .const import CONF_ADDRESS, DOMAIN, PAIR_TOKEN, UPDATE_INTERVAL
+from .const import CONF_ADDRESS, DOMAIN, PAIR_TOKEN, RETRY_INTERVAL, SEEN_TIMEOUT
 from .klever_client import KleverBike
 
 _LOGGER = logging.getLogger(__name__)
@@ -19,25 +28,80 @@ _LOGGER = logging.getLogger(__name__)
 
 class KleverCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        # update_interval=None: data wordt gepusht vanuit de BLE-client, niet opgevraagd.
+        super().__init__(hass, _LOGGER, config_entry=entry, name=DOMAIN, update_interval=None)
+        self.address: str = entry.data[CONF_ADDRESS]
+        self.data = {}
         self.bike = KleverBike(
-            hass, entry.data[CONF_ADDRESS], PAIR_TOKEN, self._handle_change
+            self.address, PAIR_TOKEN, self._on_data, self._on_connection_change
         )
-        super().__init__(
-            hass,
-            _LOGGER,
-            config_entry=entry,
-            name=DOMAIN,
-            update_interval=timedelta(seconds=UPDATE_INTERVAL),
+        self._seen = asyncio.Event()
+        self._task: asyncio.Task | None = None
+        self._cancel_bt = None
+
+    async def async_start(self) -> None:
+        """Start de achtergrondtaak. Blokkeert niet en gooit geen fouten."""
+
+        @callback
+        def _advertised(_service_info, _change) -> None:
+            self._seen.set()
+
+        self._cancel_bt = bluetooth.async_register_callback(
+            self.hass,
+            _advertised,
+            BluetoothCallbackMatcher(address=self.address, connectable=True),
+            BluetoothScanningMode.ACTIVE,
+        )
+        self._task = self.config_entry.async_create_background_task(
+            self.hass, self._run(), "klever_connection"
         )
 
-    def _handle_change(self, data: dict[str, Any]) -> None:
-        """Wordt aangeroepen door de BLE-client bij nieuwe data of verbreking."""
-        self.async_set_updated_data(data)
+    async def async_stop(self) -> None:
+        if self._cancel_bt:
+            self._cancel_bt()
+            self._cancel_bt = None
+        if self._task:
+            self._task.cancel()
+            self._task = None
+        await self.bike.async_disconnect()
 
-    async def _async_update_data(self) -> dict[str, Any]:
-        if not self.bike.is_authenticated:
+    async def _run(self) -> None:
+        while True:
+            if not self.bike.is_authenticated:
+                try:
+                    await self._try_connect()
+                except Exception:  # noqa: BLE001 - de lus moet blijven draaien
+                    _LOGGER.exception("Onverwachte fout in de Klever-verbinding")
+            await asyncio.sleep(RETRY_INTERVAL)
+
+    async def _try_connect(self) -> None:
+        device = bluetooth.async_ble_device_from_address(
+            self.hass, self.address, connectable=True
+        )
+        if device is None:
+            # Wacht tot de fiets adverteert, of tot de timeout verloopt.
+            self._seen.clear()
             try:
-                await self.bike.async_connect()
-            except (ConnectionError, BleakError, TimeoutError) as err:
-                raise UpdateFailed(f"Fiets niet bereikbaar: {err}") from err
-        return self.bike.data
+                await asyncio.wait_for(self._seen.wait(), SEEN_TIMEOUT)
+            except TimeoutError:
+                return
+            device = bluetooth.async_ble_device_from_address(
+                self.hass, self.address, connectable=True
+            )
+            if device is None:
+                return
+
+        try:
+            await self.bike.async_connect(device)
+            _LOGGER.info("Verbonden met Klever-fiets %s", self.address)
+        except (BleakError, ConnectionError, TimeoutError, OSError) as err:
+            _LOGGER.debug("Verbinden met fiets mislukt: %s", err)
+
+    @callback
+    def _on_data(self, data: dict[str, Any]) -> None:
+        self.async_set_updated_data(dict(data))
+
+    @callback
+    def _on_connection_change(self, _connected: bool) -> None:
+        # Laat entiteiten hun beschikbaarheid opnieuw bepalen.
+        self.async_update_listeners()
